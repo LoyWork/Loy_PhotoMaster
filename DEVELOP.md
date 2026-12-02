@@ -60,7 +60,7 @@ Prerequirements:
     - Linux: `libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev`
   - Install `libheif` (native HEIC/HEIF decoding):
     - Mac OS: `brew install libheif`
-    - Windows: `vcpkg install libheif[core] --triplet x64-windows-static`, then set `VCPKG_ROOT` to your vcpkg
+    - Windows: `vcpkg install libheif[core,libde265] --triplet x64-windows-static`, then set `VCPKG_ROOT` to your vcpkg
       directory, `VCPKGRS_TRIPLET` to `x64-windows-static`, and `RUSTFLAGS` to
       `-C target-feature=+crt-static`. This statically links libheif, its codecs, and the C runtime into Picturama,
       so installed builds do not require `heif.dll` or codec/runtime DLLs next to `Picturama.exe`.
