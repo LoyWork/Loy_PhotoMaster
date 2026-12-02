@@ -329,3 +329,42 @@
     justify-content: center;
     margin-top: 14px;
 }
+.PhotoColorGrading-curve {
+    display: grid;
+    gap: 6px;
+
+    canvas {
+        width: 100%;
+        height: auto;
+        touch-action: none;
+        cursor: crosshair;
+        border-radius: 4px;
+    }
+}
+
+.PhotoColorGrading-curveActions {
+    display: flex;
+    gap: 4px;
+
+    button[aria-pressed='true'] {
+        background: rgba(255, 255, 255, 0.13);
+    }
+
+    button:last-child {
+        margin-left: auto;
+    }
+}
+.PhotoColorGrading-wbRow select {
+    color: inherit;
+    background: #242b33;
+    border: 1px solid #48525d;
+    border-radius: 4px;
+    padding: 2px 6px;
+}
+.PhotoColorGrading-pointSwatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    vertical-align: middle;
+    border-radius: 50%;
+}

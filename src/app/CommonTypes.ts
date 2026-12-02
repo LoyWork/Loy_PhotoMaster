@@ -196,8 +196,12 @@ export interface ColorGrading {
  * of LightCraft's `DevelopSettings` (`crates/develop/src/settings.rs`) that Picturama renders.
  */
 export interface DevelopSettings {
+    /** LightCraft schema version and rendering process. Older PhotoMaster edits have no process. */
+    version?: number
+    process?: number
+    profile?: { id?: string, amount?: number, camera_local_tone?: boolean }
     /** White balance: temperature in Kelvin (2000..50000, as-shot 6500) and tint -150..150 (negative = green) */
-    wb?: { temp?: number, tint?: number }
+    wb?: { temp?: number, tint?: number, mode?: string, scale?: 'legacy' | 'kelvin' }
     light?: {
         /** Exposure in stops, -5..5 */
         exposure?: number
@@ -210,13 +214,15 @@ export interface DevelopSettings {
     }
     /** Vibrance and saturation, both -100..100 (vibrance protects skin tones) */
     color?: { vibrance?: number, saturation?: number }
+    curve?: DevelopCurve
+    point_colors?: DevelopPointColor[]
     /**
      * The 8-band colour mixer in Lightroom band order. Each band: hue shift -100..100,
      * saturation -100..100, luminance -100..100.
      */
     mixer?: Partial<Record<MixerBand, { hue?: number, sat?: number, lum?: number }>>
     /** B&W treatment: per-band luminance contribution -100..100 */
-    bwMix?: Partial<Record<MixerBand, number>>
+    bw_mix?: Partial<Record<MixerBand, number>>
     /** True for black & white (the mixer acts as the B&W mix) */
     treatment?: 'color' | 'bw'
     /** Effects: texture, clarity and dehaze, all -100..100 */
@@ -228,37 +234,70 @@ export interface DevelopSettings {
         roundness?: number
         feather?: number
         highlights?: number
+        style?: 'highlightPriority' | 'colorPriority' | 'paintOverlay'
     }
     grain?: {
         amount?: number
         size?: number
         roughness?: number
+        seed?: number
     }
     detail?: {
-        sharpenAmount?: number
-        sharpenRadius?: number
-        sharpenDetail?: number
-        sharpenMasking?: number
-        nrLuminance?: number
-        nrDetail?: number
-        nrContrast?: number
-        nrColor?: number
-        nrColorDetail?: number
-        nrColorSmoothness?: number
+        sharpen_amount?: number
+        sharpen_radius?: number
+        sharpen_detail?: number
+        sharpen_masking?: number
+        nr_luminance?: number
+        nr_detail?: number
+        nr_contrast?: number
+        nr_color?: number
+        nr_color_detail?: number
+        nr_color_smoothness?: number
     }
     calibration?: {
-        shadowsTint?: number
-        redHue?: number
-        redSat?: number
-        greenHue?: number
-        greenSat?: number
-        blueHue?: number
-        blueSat?: number
+        shadows_tint?: number
+        red_hue?: number
+        red_sat?: number
+        green_hue?: number
+        green_sat?: number
+        blue_hue?: number
+        blue_sat?: number
     }
     /** The colour grading wheels (see `ColorGrading`) */
     grading?: ColorGrading
     /** Sections switched off with the panel header eyes (ids like 'light', 'color', 'effects') */
-    disabledSections?: string[]
+    disabled_sections?: string[]
+}
+
+export interface DevelopCurve {
+    master?: CurvePoint[]
+    red?: CurvePoint[]
+    green?: CurvePoint[]
+    blue?: CurvePoint[]
+    shadows?: number
+    darks?: number
+    lights?: number
+    highlights?: number
+    split_shadows?: number
+    split_mid?: number
+    split_highlights?: number
+    refine_saturation?: number
+}
+
+export interface CurvePoint { x: number, y: number }
+
+export interface DevelopPointColor {
+    lum: number
+    chroma: number
+    hue: number
+    hue_shift?: number
+    sat_shift?: number
+    lum_shift?: number
+    variance?: number
+    range?: number
+    hue_range?: number
+    sat_range?: number
+    lum_range?: number
 }
 
 /** The 8 colour-mixer bands in Lightroom order */
@@ -329,6 +368,7 @@ export interface PhotoFolder {
 
 export interface PhotoRenderOptions {
     format: PhotoRenderFormat
+    thumbnail?: boolean
     /** Quality between `0` and `1`. Will be ignored if `format` is `png` */
     quality: number
 }

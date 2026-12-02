@@ -50,7 +50,7 @@ Build from sources
 Prerequirements:
 
   - Install node: https://nodejs.org/en/download
-  - Install Rust: https://rustup.rs
+  - Install Rust 1.95 or newer: https://rustup.rs
   - Install Tauri system dependencies (platform-specific):
     - See: https://tauri.app/start/prerequisites/
     - Mac OS:

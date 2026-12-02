@@ -19,7 +19,9 @@ function queueEdit(photo: Photo, change: Pick<PendingEdit, 'colorGrading' | 'dev
     const photoPath = photoKey(photo)
     const pending: PendingEdit = pendingEdits.get(photoPath) || { photo }
     Object.assign(pending, change)
-    if ('develop' in change && change.develop?.grading) {
+    if (change.develop?.process !== undefined) {
+        pending.colorGrading = null
+    } else if ('develop' in change && change.develop?.grading) {
         pending.colorGrading = change.develop.grading
     } else if ('colorGrading' in change && pending.develop) {
         pending.develop = { ...pending.develop, grading: change.colorGrading || undefined }
@@ -47,7 +49,7 @@ function commitEdit(photoPath: string, pending: PendingEdit): Promise<boolean> {
                 } else {
                     delete photoWork.colorGrading
                 }
-                if (photoWork.develop) {
+                if (photoWork.develop && photoWork.develop.process === undefined) {
                     const develop = { ...photoWork.develop }
                     if (pending.colorGrading) {
                         develop.grading = pending.colorGrading

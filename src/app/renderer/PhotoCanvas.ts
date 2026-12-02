@@ -1,7 +1,7 @@
 import { mat4 } from 'gl-matrix'
 
 import CancelablePromise from 'app/util/CancelablePromise'
-import { ColorGrading, DevelopSettings, MixerBand, MIXER_BANDS } from 'app/CommonTypes'
+import { ColorGrading, DecodedHeifImage, DevelopSettings, MixerBand, MIXER_BANDS } from 'app/CommonTypes'
 import { Size, Rect } from 'app/util/GeometryTypes'
 import { transformRect } from 'app/util/GeometryUtil'
 import Profiler from 'app/util/Profiler'
@@ -143,6 +143,10 @@ export default class PhotoCanvas {
         return new CancelablePromise<Texture>(this.webGlCanvas.createTextureFromFile(filePath, undefined, undefined, profiler))
     }
 
+    createTextureFromRgb(image: DecodedHeifImage): Texture {
+        return this.webGlCanvas.createTextureFromRgb(image)
+    }
+
     setBaseTexture(texture: Texture | null, destroyLast = true): this {
         if (destroyLast && this.baseTexture !== null) {
             this.baseTexture.destroy()
@@ -217,8 +221,8 @@ export default class PhotoCanvas {
             (develop.vignette?.amount ?? 0) !== 0 ||
             hasMixer(develop) || develop.treatment === 'bw' ||
             (develop.grain?.amount ?? 0) !== 0 ||
-            (develop.detail?.sharpenAmount ?? 0) !== 0 ||
-            (develop.detail?.nrLuminance ?? 0) !== 0 || (develop.detail?.nrColor ?? 0) !== 0 ||
+            (develop.detail?.sharpen_amount ?? 0) !== 0 ||
+            (develop.detail?.nr_luminance ?? 0) !== 0 || (develop.detail?.nr_color ?? 0) !== 0 ||
             hasCalibration(develop)
         )
         const hasGrading = !!grading && !isNeutral(grading)
@@ -282,20 +286,20 @@ export default class PhotoCanvas {
                     uGrainSize: develop?.grain?.size ?? 25,
                     uGrainRoughness: develop?.grain?.roughness ?? 50,
                     uGrainSeed: 0,
-                    uSharpenAmount: develop?.detail?.sharpenAmount ?? 0,
-                    uSharpenRadius: develop?.detail?.sharpenRadius ?? 1,
-                    uSharpenDetail: develop?.detail?.sharpenDetail ?? 25,
-                    uSharpenMasking: develop?.detail?.sharpenMasking ?? 0,
-                    uNrLuminance: develop?.detail?.nrLuminance ?? 0,
-                    uNrColor: develop?.detail?.nrColor ?? 0,
+                    uSharpenAmount: develop?.detail?.sharpen_amount ?? 0,
+                    uSharpenRadius: develop?.detail?.sharpen_radius ?? 1,
+                    uSharpenDetail: develop?.detail?.sharpen_detail ?? 25,
+                    uSharpenMasking: develop?.detail?.sharpen_masking ?? 0,
+                    uNrLuminance: develop?.detail?.nr_luminance ?? 0,
+                    uNrColor: develop?.detail?.nr_color ?? 0,
                     uTexelSize: new Float32Array([ 1 / texture.width, 1 / texture.height ]),
-                    uCalShadowsTint: develop?.calibration?.shadowsTint ?? 0,
-                    uCalRedHue: develop?.calibration?.redHue ?? 0,
-                    uCalRedSat: develop?.calibration?.redSat ?? 0,
-                    uCalGreenHue: develop?.calibration?.greenHue ?? 0,
-                    uCalGreenSat: develop?.calibration?.greenSat ?? 0,
-                    uCalBlueHue: develop?.calibration?.blueHue ?? 0,
-                    uCalBlueSat: develop?.calibration?.blueSat ?? 0,
+                    uCalShadowsTint: develop?.calibration?.shadows_tint ?? 0,
+                    uCalRedHue: develop?.calibration?.red_hue ?? 0,
+                    uCalRedSat: develop?.calibration?.red_sat ?? 0,
+                    uCalGreenHue: develop?.calibration?.green_hue ?? 0,
+                    uCalGreenSat: develop?.calibration?.green_sat ?? 0,
+                    uCalBlueHue: develop?.calibration?.blue_hue ?? 0,
+                    uCalBlueSat: develop?.calibration?.blue_sat ?? 0,
                 })
                 .draw()
         } else {
@@ -438,20 +442,20 @@ export default class PhotoCanvas {
             uGrainSize: 0,
             uGrainRoughness: 0,
             uGrainSeed: 0,
-            uSharpenAmount: develop?.detail?.sharpenAmount ?? 0,
-            uSharpenRadius: develop?.detail?.sharpenRadius ?? 1,
-            uSharpenDetail: develop?.detail?.sharpenDetail ?? 25,
-            uSharpenMasking: develop?.detail?.sharpenMasking ?? 0,
-            uNrLuminance: develop?.detail?.nrLuminance ?? 0,
-            uNrColor: develop?.detail?.nrColor ?? 0,
+            uSharpenAmount: develop?.detail?.sharpen_amount ?? 0,
+            uSharpenRadius: develop?.detail?.sharpen_radius ?? 1,
+            uSharpenDetail: develop?.detail?.sharpen_detail ?? 25,
+            uSharpenMasking: develop?.detail?.sharpen_masking ?? 0,
+            uNrLuminance: develop?.detail?.nr_luminance ?? 0,
+            uNrColor: develop?.detail?.nr_color ?? 0,
             uTexelSize: new Float32Array([ 1 / texture.width, 1 / texture.height ]),
-            uCalShadowsTint: develop?.calibration?.shadowsTint ?? 0,
-            uCalRedHue: develop?.calibration?.redHue ?? 0,
-            uCalRedSat: develop?.calibration?.redSat ?? 0,
-            uCalGreenHue: develop?.calibration?.greenHue ?? 0,
-            uCalGreenSat: develop?.calibration?.greenSat ?? 0,
-            uCalBlueHue: develop?.calibration?.blueHue ?? 0,
-            uCalBlueSat: develop?.calibration?.blueSat ?? 0,
+            uCalShadowsTint: develop?.calibration?.shadows_tint ?? 0,
+            uCalRedHue: develop?.calibration?.red_hue ?? 0,
+            uCalRedSat: develop?.calibration?.red_sat ?? 0,
+            uCalGreenHue: develop?.calibration?.green_hue ?? 0,
+            uCalGreenSat: develop?.calibration?.green_sat ?? 0,
+            uCalBlueHue: develop?.calibration?.blue_hue ?? 0,
+            uCalBlueSat: develop?.calibration?.blue_sat ?? 0,
         }
     }
 
@@ -478,8 +482,8 @@ function hasCalibration(develop: DevelopSettings): boolean {
     if (!c) {
         return false
     }
-    return (c.shadowsTint ?? 0) !== 0 || (c.redHue ?? 0) !== 0 || (c.redSat ?? 0) !== 0 ||
-        (c.greenHue ?? 0) !== 0 || (c.greenSat ?? 0) !== 0 || (c.blueHue ?? 0) !== 0 || (c.blueSat ?? 0) !== 0
+    return (c.shadows_tint ?? 0) !== 0 || (c.red_hue ?? 0) !== 0 || (c.red_sat ?? 0) !== 0 ||
+        (c.green_hue ?? 0) !== 0 || (c.green_sat ?? 0) !== 0 || (c.blue_hue ?? 0) !== 0 || (c.blue_sat ?? 0) !== 0
 }
 
 /** The 8 bands' mixer values packed as two vec4s per channel (bands 0..3 = A, 4..7 = B) */
@@ -499,7 +503,7 @@ function packMixer(mixer: DevelopSettings['mixer']): { hueA: Float32Array, hueB:
 
 /** The 8 B&W mix weights packed as two vec4s (in band order) */
 function packBwMix(develop: DevelopSettings | null): { a: Float32Array, b: Float32Array } {
-    const mix = develop?.bwMix
+    const mix = develop?.bw_mix
     const read = (band: MixerBand) => mix?.[band] ?? 0
     return {
         a: new Float32Array(MIXER_BANDS.slice(0, 4).map(read)),

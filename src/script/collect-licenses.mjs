@@ -181,17 +181,34 @@ function collectRustCrates(texts) {
     }
 
     const components = []
+    const gitLicenses = new Map()
     for (const pkg of metadata.packages) {
         if (!reached.has(pkg.id) || pkg.id === root) {
             continue
+        }
+        const dir = dirname(pkg.manifest_path)
+        const refs = collectTextsFrom(dir, texts)
+        const gitSource = pkg.source?.startsWith('git+') ? pkg.source : null
+        if (gitSource) {
+            if (!gitLicenses.has(gitSource)) {
+                // Workspace crates can inherit a license whose text lives at the repository root.
+                let rootDir = dir
+                while (dirname(rootDir) !== rootDir && !existsSync(join(rootDir, '.git'))) {
+                    rootDir = dirname(rootDir)
+                }
+                gitLicenses.set(gitSource, existsSync(join(rootDir, '.git')) ? collectTextsFrom(rootDir, texts) : [])
+            }
+            for (const ref of gitLicenses.get(gitSource)) {
+                if (!refs.some(existing => existing.key === ref.key)) refs.push(ref)
+            }
         }
         components.push({
             name: pkg.name,
             version: pkg.version,
             license: pkg.license ?? 'unknown',
-            origin: 'crates.io',
-            source: pkg.repository ?? undefined,
-            texts: collectTextsFrom(dirname(pkg.manifest_path), texts),
+            origin: gitSource ? 'git' : 'crates.io',
+            source: pkg.repository ?? gitSource?.slice(4).split(/[?#]/, 1)[0],
+            texts: refs,
         })
     }
     return components

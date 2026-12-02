@@ -8,6 +8,7 @@ import SerialJobQueue from 'app/util/SerialJobQueue'
 import Profiler from 'app/util/Profiler'
 
 import PhotoCanvas from './PhotoCanvas'
+import BackgroundClient from 'app/BackgroundClient'
 
 
 type RenderJobSource =
@@ -80,13 +81,21 @@ async function renderNext(job: RenderJob): Promise<BinaryString> {
     } else {
         throw new Error(`Unsupported source type: ${source['type']}`)
     }
-    const texture = await canvas.createTextureFromFile(imagePath, profiler)
+    const develop = source.type === 'photo' ? source.photoWork.develop : undefined
+    const proxy = develop?.process !== undefined && !!options.thumbnail && source.type === 'photo' &&
+        source.photo.masterWidth > 0 && source.photo.masterHeight > 0
+    const texture = develop?.process !== undefined
+        ? canvas.createTextureFromRgb(await BackgroundClient.renderDevelop(imagePath, develop, proxy))
+        : await canvas.createTextureFromFile(imagePath, profiler)
+    const textureSize = proxy && source.type === 'photo'
+        ? { width: source.photo.masterWidth, height: source.photo.masterHeight }
+        : { width: texture.width, height: texture.height }
 
     // Get camera metrics
     const cameraMetrics = cameraMetricsBuilder
         .setCanvasSize(job.maxSize)
         .setAdjustCanvasSize(job.maxSize !== null)
-        .setTextureSize({ width: texture.width, height: texture.height })
+        .setTextureSize(textureSize)
         .setPhotoWork(source.type === 'photo' ? source.photoWork : {})
         .getCameraMetrics()
 
@@ -94,8 +103,7 @@ async function renderNext(job: RenderJob): Promise<BinaryString> {
     if (source.type === 'photo') {
         const { photo } = source
         const { cropRect } = cameraMetrics
-        const masterWidth = texture.width
-        const masterHeight = texture.height
+        const { width: masterWidth, height: masterHeight } = textureSize
         const masterSizeIsWrong = photo.masterWidth !== masterWidth || photo.masterHeight !== masterHeight
         const editedSizeIsWrong = photo.editedWidth !== cropRect.width || photo.editedHeight !== cropRect.height
         if (masterSizeIsWrong || photo.editedWidth !== cropRect.width || photo.editedHeight !== cropRect.height) {
@@ -116,15 +124,18 @@ async function renderNext(job: RenderJob): Promise<BinaryString> {
         .setSize(cameraMetrics.canvasSize)
         .setProjectionMatrix(cameraMetrics.projectionMatrix)
         .setCameraMatrix(cameraMetrics.cameraMatrix)
-        .setColorGrading(source.type === 'photo' ? source.photoWork.colorGrading || null : null)
+        .setDevelop(develop?.process === undefined ? develop || null : null)
+        .setColorGrading(source.type === 'photo' && develop?.process === undefined ? source.photoWork.colorGrading || null : null)
         .update()
     if (profiler) profiler.addPoint('Rendered canvas')
 
-    if (!canvas.isValid()) {
-        throw new Error('Photo rendering canvas not valid')
+    let dataUrl: string
+    try {
+        if (!canvas.isValid()) throw new Error('Photo rendering canvas not valid')
+        dataUrl = canvas.getElement().toDataURL(mimeTypeByFormat[options.format], options.quality)
+    } finally {
+        canvas.setBaseTexture(null)
     }
-
-    const dataUrl = canvas.getElement().toDataURL(mimeTypeByFormat[options.format], options.quality)
     if (profiler) profiler.addPoint('Encoded thumbnail to data URL')
     const dataBinaryString = decodeImageDataUrlAsBinaryString(dataUrl)
     if (profiler) profiler.addPoint('Convert data URL into binary string')

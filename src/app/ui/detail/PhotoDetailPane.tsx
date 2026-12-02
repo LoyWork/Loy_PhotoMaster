@@ -77,11 +77,21 @@ interface State {
      */
     previewDevelop: DevelopSettings | null
     isPreviewingDevelop: boolean
+    hiddenWheels: readonly ('shadows' | 'midtones' | 'highlights' | 'global')[]
     /** The RGB histogram of the currently rendered photo (from the render pipeline) */
     histogram: HistogramData | null
 }
 
 export class PhotoDetailPane extends React.Component<Props, State> {
+
+    private wheelPreview: {
+        develop: DevelopSettings | null
+        grading: ColorGrading
+        hidden: State['hiddenWheels']
+        result: { develop: DevelopSettings | null, colorGrading: ColorGrading | null }
+    } | null = null
+
+    private onHiddenWheelsChange = (hiddenWheels: State['hiddenWheels']) => this.setState({ hiddenWheels })
 
     constructor(props: Props) {
         super(props);
@@ -92,6 +102,7 @@ export class PhotoDetailPane extends React.Component<Props, State> {
             isPreviewing: false,
             previewDevelop: null,
             isPreviewingDevelop: false,
+            hiddenWheels: [],
             histogram: null,
         }
     }
@@ -106,7 +117,7 @@ export class PhotoDetailPane extends React.Component<Props, State> {
         props.setShowGrading(!props.showGrading)
         // Closing the panel drops the live preview; the saved grading (same values) takes over
         if (props.showGrading) {
-            this.setState({ previewGrading: null, isPreviewing: false, previewDevelop: null, isPreviewingDevelop: false })
+            this.setState({ previewGrading: null, isPreviewing: false, previewDevelop: null, isPreviewingDevelop: false, hiddenWheels: [] })
         }
     }
 
@@ -117,7 +128,7 @@ export class PhotoDetailPane extends React.Component<Props, State> {
         }
         if (mode === 'crop' && props.showGrading) {
             props.setShowGrading(false)
-            this.setState({ previewGrading: null, isPreviewing: false, previewDevelop: null, isPreviewingDevelop: false })
+            this.setState({ previewGrading: null, isPreviewing: false, previewDevelop: null, isPreviewingDevelop: false, hiddenWheels: [] })
         }
         this.setState({ mode })
     }
@@ -133,6 +144,7 @@ export class PhotoDetailPane extends React.Component<Props, State> {
                 // The render pipeline reports the new photo's histogram once it has drawn it
                 this.setState({ histogram: null })
             }
+            if (state.hiddenWheels.length) this.setState({ hiddenWheels: [] })
         }
     }
 
@@ -159,6 +171,23 @@ export class PhotoDetailPane extends React.Component<Props, State> {
         this.setState({ histogram })
     }
 
+    private visibleDevelop(develop: DevelopSettings | null, colorGrading: ColorGrading | null) {
+        const { hiddenWheels } = this.state
+        const native = develop?.process !== undefined
+        const grading = native ? develop.grading : colorGrading || develop?.grading
+        if (!grading || !hiddenWheels.length) return { develop, colorGrading }
+        const cached = this.wheelPreview
+        if (cached?.develop === develop && cached.grading === grading && cached.hidden === hiddenWheels) return cached.result
+        const visible = { ...grading }
+        hiddenWheels.forEach(wheel => { delete visible[wheel] })
+        const result = {
+            develop: develop && { ...develop, grading: visible },
+            colorGrading: native ? null : visible,
+        }
+        this.wheelPreview = { develop, grading, hidden: hiddenWheels, result }
+        return result
+    }
+
     render() {
         const { props, state } = this
         // The live preview while the grading panel edits, else the saved grading
@@ -168,6 +197,7 @@ export class PhotoDetailPane extends React.Component<Props, State> {
         const develop = state.isPreviewingDevelop
             ? state.previewDevelop
             : props.photoWork?.develop || null
+        const preview = this.visibleDevelop(develop, colorGrading)
 
         return (
             <div
@@ -192,8 +222,8 @@ export class PhotoDetailPane extends React.Component<Props, State> {
                     imagePathPrev={props.photoPrev && getMasterPath(props.photoPrev)}
                     imagePathNext={props.photoNext && getMasterPath(props.photoNext)}
                     photoWork={props.photoWork}
-                    colorGrading={colorGrading}
-                    develop={develop}
+                    colorGrading={preview.colorGrading}
+                    develop={preview.develop}
                     onHistogramChange={this.onHistogramChange}
                     photoActionController={props.photoActionController}
                     librarySelectionController={props.librarySelectionController}
@@ -230,6 +260,7 @@ export class PhotoDetailPane extends React.Component<Props, State> {
                     histogram={state.histogram}
                     closeGrading={this.toggleShowGrading}
                     onColorGradingChange={this.onColorGradingChange}
+                    onHiddenWheelsChange={this.onHiddenWheelsChange}
                     onDevelopChange={this.onDevelopChange}
                     onSave={() => savePhotoGrading(props.photo)}
                 />

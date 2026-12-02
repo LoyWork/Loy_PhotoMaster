@@ -45,7 +45,7 @@ pub async fn create_thumbnail(
 
     // Default row height of 'justified-layout' is 320px; wide max keeps panoramas at full height.
     let max_size = Size { width: 1024, height: 320 };
-    let options = PhotoRenderOptions { format: PhotoRenderFormat::Webp, quality: 0.92 };
+    let options = PhotoRenderOptions { format: PhotoRenderFormat::Webp, quality: 0.92, thumbnail: true };
     tokio::task::block_in_place(|| thumbnail_store::write_failed_marker(&failed_marker_path, &master_path))?;
     let render_result = foreground_client::render_photo(&app, &photo, &photo_work, Some(max_size), &options).await;
 

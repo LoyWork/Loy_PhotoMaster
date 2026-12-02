@@ -28,13 +28,17 @@ New imports use sensor pixels when available. The adapter subtracts black, norma
 RAW opcodes, demosaics (PPG for Bayer, the upstream directional method for X-Trans), applies as-shot
 white balance and camera colour conversion, crops and orients the image. DNG colour matrices take
 precedence; the measured spectral camera table is used when available, else the upstream neutral
-model. DNG hue/saturation and look tables and baseline exposure are applied. This does **not** port
-LightCraft's engine-level camera-JPEG fitting, default tone pipeline, AI denoise or Lightroom presets.
-Default colour/brightness can therefore differ from both the camera preview and LightCraft.
+model. DNG hue/saturation and look tables and baseline exposure are applied. The decoder uses
+its own starting colour model, so default colour and brightness can differ from the camera preview.
 
-The current WebGL editor receives **8-bit sRGB** through binary IPC. Its existing sliders act on that
-rendered image; they do not yet re-develop the sensor data at each edit. This is a sensor decoding
-integration, not a full high-bit-depth RAW editing pipeline. Source RAW files are never rewritten.
+Unedited photos and legacy edits without a develop process still use **8-bit sRGB** through binary IPC.
+New edits use the LightCraft v0.22.0 Rust develop pipeline. Supported RAWs enter it as scene-linear
+Rec.2020 with relative white balance, and RAW preview fallbacks enter it as rendered images. The
+`develop` sidecar data uses LightCraft's field names, normalized curve points, schema `version` 1,
+and a `process` number that selects the renderer. The enclosing `PhotoWork` still carries PhotoMaster
+crop, rotation and other metadata.
+
+Source RAW files are never rewritten.
 
 Migration 005 marks existing library records as preview-based. They retain their original preview
 geometry, thumbnails and pixel crop coordinates; new imports opt into sensor decoding. No existing

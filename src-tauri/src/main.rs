@@ -107,6 +107,8 @@ fn main() {
             // RAW
             commands::image::extract_raw_preview_jpg,
             commands::image::load_raw_file,
+            commands::image::render_develop,
+            commands::image::auto_develop,
             // Tags
             commands::tags::fetch_tags,
             commands::tags::store_photo_tags,

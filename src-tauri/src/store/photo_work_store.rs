@@ -50,7 +50,7 @@ pub fn fetch_photo_work(photo_dir: &Path, filename: &str, master_width: u32, mas
     let sidecar = photo_sidecar_path(photo_dir, filename)?;
     if sidecar.exists() {
         let contents = std::fs::read_to_string(&sidecar).map_err(|e| e.to_string())?;
-        return serde_yaml::from_str(&contents)
+        return serde_yaml::from_str(&contents).map(canonical_develop)
             .map_err(|e| format!("Failed to parse {:?}: {}", sidecar, e));
     }
     if !cache.data.contains_key(photo_dir) {
@@ -62,7 +62,7 @@ pub fn fetch_photo_work(photo_dir: &Path, filename: &str, master_width: u32, mas
 
     // A `picturama.yml` entry always wins; only if absent do we convert imported Picasa rules.
     if let Some(photo_work) = data.picturama_data.photos.get(filename) {
-        return Ok(photo_work.clone());
+        return Ok(canonical_develop(photo_work.clone()));
     }
     if let Some(picasa_data) = &data.picasa_data {
         if let Some(rules) = picasa_data.photos.get(filename) {
@@ -84,7 +84,7 @@ pub fn store_photo_work(photo_dir: &Path, filename: &str, photo_work: &PhotoWork
     }
     let data = cache.data.get_mut(photo_dir).unwrap();
 
-    let mut work = photo_work.clone();
+    let mut work = canonical_develop(photo_work.clone());
     if work.rotation_turns.unwrap_or(0) % 4 == 0 { work.rotation_turns = None; }
     if work.tilt.unwrap_or(0.0) == 0.0 { work.tilt = None; }
     if work.color_grading.as_ref().map_or(true, |g| [g.shadows, g.midtones, g.highlights, g.global]
@@ -141,6 +141,30 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     result.map_err(|e| e.to_string())
 }
 
+fn canonical_develop(mut work: PhotoWork) -> PhotoWork {
+    fn rename(object: &mut serde_json::Map<String, serde_json::Value>, pairs: &[(&str, &str)]) {
+        for &(from, to) in pairs {
+            if let Some(value) = object.remove(from) {
+                object.entry(to).or_insert(value);
+            }
+        }
+    }
+    if let Some(object) = work.develop.as_mut().and_then(serde_json::Value::as_object_mut) {
+        rename(object, &[("bwMix", "bw_mix"), ("disabledSections", "disabled_sections")]);
+        if let Some(detail) = object.get_mut("detail").and_then(serde_json::Value::as_object_mut) {
+            rename(detail, &[("sharpenAmount", "sharpen_amount"), ("sharpenRadius", "sharpen_radius"),
+                ("sharpenDetail", "sharpen_detail"), ("sharpenMasking", "sharpen_masking"),
+                ("nrLuminance", "nr_luminance"), ("nrDetail", "nr_detail"), ("nrContrast", "nr_contrast"),
+                ("nrColor", "nr_color"), ("nrColorDetail", "nr_color_detail"), ("nrColorSmoothness", "nr_color_smoothness")]);
+        }
+        if let Some(calibration) = object.get_mut("calibration").and_then(serde_json::Value::as_object_mut) {
+            rename(calibration, &[("shadowsTint", "shadows_tint"), ("redHue", "red_hue"), ("redSat", "red_sat"),
+                ("greenHue", "green_hue"), ("greenSat", "green_sat"), ("blueHue", "blue_hue"), ("blueSat", "blue_sat")]);
+        }
+    }
+    work
+}
+
 // Keep explicit neutral values from creating a file (e.g. exposure=0, white balance=6500).
 fn neutral_develop(value: &serde_json::Value, path: &str) -> bool {
     use serde_json::Value;
@@ -154,17 +178,23 @@ fn neutral_develop(value: &serde_json::Value, path: &str) -> bool {
         }),
         Value::Number(number) => {
             let default = match path {
+                "version" | "process" => return true,
                 "wb.temp" => 6500.0,
-                "vignette.midpoint" | "vignette.feather" | "grain.roughness" | "detail.nrDetail" |
-                "detail.nrColorDetail" | "detail.nrColorSmoothness" => 50.0,
-                "grain.size" | "detail.sharpenDetail" => 25.0,
-                "detail.sharpenRadius" => 1.0,
+                "vignette.midpoint" | "vignette.feather" | "grain.roughness" | "detail.nr_detail" |
+                "detail.nr_color_detail" | "detail.nr_color_smoothness" | "curve.split_mid" => 50.0,
+                "grain.size" | "detail.sharpen_detail" | "curve.split_shadows" => 25.0,
+                "detail.sharpen_radius" => 1.0,
+                "curve.split_highlights" => 75.0,
+                "curve.refine_saturation" | "profile.amount" => 100.0,
                 _ => 0.0,
             };
             number.as_f64() == Some(default)
         },
-        Value::String(text) => text.is_empty() || (path == "treatment" && text == "color"),
-        _ => false,
+        Value::String(text) => text.is_empty() || matches!((path, text.as_str()),
+            ("treatment", "color") | ("wb.mode", "asShot" | "custom") | ("wb.scale", "legacy")
+            | ("profile.id", "lc.color") | ("vignette.style", "highlightPriority")),
+        Value::Array(values) => values.is_empty(),
+        Value::Bool(value) => !value,
     }
 }
 
@@ -279,10 +309,25 @@ mod tests {
         assert!(!dir.0.join("picturama.yml").exists());
         dir.forget_cache();
         let loaded = fetch_photo_work(&dir.0, "original.jpg", 100, 100).unwrap();
-        assert_eq!(loaded.develop, work.develop);
+        assert_eq!(loaded.develop, canonical_develop(work.clone()).develop);
+        assert_eq!(loaded.develop.as_ref().unwrap()["detail"]["sharpen_amount"], 30);
+        assert!(loaded.develop.as_ref().unwrap().get("process").is_none());
         assert_eq!(std::fs::read(dir.0.join("original.jpg")).unwrap(), b"original image bytes");
         // Replacing an existing sidecar also works (including on Windows).
         store_photo_work(&dir.0, "original.jpg", &work).unwrap();
+    }
+
+    #[test]
+    fn native_develop_preserves_lightcraft_curve_and_process() {
+        let dir = TestDir::new();
+        let input = json!({"version": 1, "process": 14, "disabled_sections": ["grading"],
+            "curve": {"master": [{"x": 0.0, "y": 0.08}, {"x": 1.0, "y": 0.95}]},
+            "detail": {"nr_luminance": 11}});
+        let work = PhotoWork { develop: Some(input.clone()), ..PhotoWork::default() };
+        store_photo_work(&dir.0, "develop.png", &work).unwrap();
+        dir.forget_cache();
+        let loaded = fetch_photo_work(&dir.0, "develop.png", 100, 100).unwrap();
+        assert_eq!(loaded.develop, Some(input));
     }
 
     #[test]

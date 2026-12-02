@@ -2,6 +2,7 @@ import { mat4 } from 'gl-matrix'
 import { convertFileSrc } from '@tauri-apps/api/core'
 
 import BackgroundClient from 'app/BackgroundClient'
+import { DecodedHeifImage } from 'app/CommonTypes'
 import { isHeicFile, isRawFile } from 'app/util/DataUtil'
 import Profiler from 'app/util/Profiler'
 
@@ -41,6 +42,22 @@ export default class WebGLCanvas {
 
     getElement() {
         return this.canvas
+    }
+
+    createTextureFromRgb({ width, height, data }: DecodedHeifImage): Texture {
+        const gl = this.gl
+        const id = gl.createTexture()
+        if (!id) throw new Error('Creating WebGL texture failed')
+        gl.bindTexture(gl.TEXTURE_2D, id)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, width, height, 0, gl.RGB, gl.UNSIGNED_BYTE, data)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        gl.bindTexture(gl.TEXTURE_2D, null)
+        return new Texture(gl, id, width, height)
     }
 
     setSize(width: number, height: number): this {

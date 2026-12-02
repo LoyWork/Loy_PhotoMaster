@@ -34,7 +34,7 @@ pub async fn export_photo(
     let master_path = format!("{}/{}", photo.master_dir, photo.master_filename);
 
     let max_size = compute_max_size(&photo, &options)?;
-    let render_options = PhotoRenderOptions { format: options.format, quality: options.quality };
+    let render_options = PhotoRenderOptions { format: options.format, quality: options.quality, thumbnail: false };
 
     // Fetch the non-destructive edits off the async thread (as `create_thumbnail` does).
     let photo_work = tokio::task::block_in_place(|| photo_work_store::fetch_photo_work_of_photo(&photo))?;

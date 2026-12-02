@@ -3,6 +3,7 @@ import React from 'react'
 import { findDOMNode } from 'react-dom'
 
 import { profileDetailView } from 'app/LogConstants'
+import BackgroundClient from 'app/BackgroundClient'
 import { ColorGrading, DevelopSettings } from 'app/CommonTypes'
 import PhotoCanvas from 'app/renderer/PhotoCanvas'
 import { Texture } from 'app/renderer/WebGLCanvas'
@@ -46,7 +47,12 @@ export default class PhotoLayer extends React.Component<Props> {
     private textureCache: TextureCache | null = null
 
     private canvasImagePath: string | null = null
-    private deferredHideCanvasTimeout: NodeJS.Timer | null
+    private previewTexture: Texture | null = null
+    private previewPath: string | null = null
+    private previewSettings: DevelopSettings | null = null
+    private previewFailed = false
+    private previewRunning = false
+    private deferredHideCanvasTimeout: ReturnType<typeof setTimeout> | null = null
 
     private prevLoadingState: PhotoLayerLoadingState | null = null
 
@@ -76,11 +82,35 @@ export default class PhotoLayer extends React.Component<Props> {
     }
 
     componentWillUnmount() {
+        this.previewTexture?.destroy()
+        if (this.deferredHideCanvasTimeout) clearTimeout(this.deferredHideCanvasTimeout)
         if (this.canvas) {
             const canvasElem = this.canvas.getElement()
             canvasElem.parentNode!.removeChild(canvasElem)
             this.canvas = null
         }
+    }
+
+    private requestDevelopPreview(path: string, settings: DevelopSettings) {
+        if (this.previewRunning || this.previewSettings === settings) return
+        this.previewRunning = true
+        this.previewSettings = settings
+        this.previewFailed = false
+        void BackgroundClient.renderDevelop(path, settings, true).then(image => {
+            if (!this.canvas || this.previewPath !== path || this.previewSettings !== settings) return
+            const next = this.canvas.createTextureFromRgb(image)
+            this.previewTexture?.destroy()
+            this.previewTexture = next
+            this.canvasImagePath = null
+        }).catch(error => {
+            if (this.props.imagePath === path && this.props.develop === settings) {
+                this.previewFailed = true
+                console.error(error)
+            }
+        }).finally(() => {
+            this.previewRunning = false
+            this.updateCanvas(this.props)
+        })
     }
 
     componentDidUpdate(prevProps: Props) {
@@ -109,6 +139,26 @@ export default class PhotoLayer extends React.Component<Props> {
 
         textureCache.setImagesToFetch([ props.imagePath, props.imagePathNext, props.imagePathPrev ])
 
+        const native = props.develop?.process !== undefined
+        const previewPath = native ? props.imagePath : null
+        if (this.previewPath !== previewPath) {
+            this.previewPath = previewPath
+            this.previewTexture?.destroy()
+            this.previewTexture = null
+            this.previewSettings = null
+            this.previewFailed = false
+            this.canvasImagePath = null
+        }
+        if (native) {
+            this.requestDevelopPreview(props.imagePath, props.develop!)
+            if (this.previewFailed) {
+                canvas.getElement().style.display = 'none'
+                this.canvasImagePath = null
+                this.setLoadingState('error-loading')
+                return
+            }
+        }
+
         const textureError = textureCache.getTextureError(props.imagePath)
         if (textureError) {
             canvas.getElement().style.display = 'none'
@@ -119,11 +169,12 @@ export default class PhotoLayer extends React.Component<Props> {
         let canvasChanged = false
 
         if (this.canvasImagePath !== props.imagePath) {
-            let texture = textureCache.getTexture(props.imagePath)
+            const original = textureCache.getTexture(props.imagePath)
+            const texture = this.previewTexture || original
             canvas.setBaseTexture(texture, false)
             this.canvasImagePath = texture ? props.imagePath : null
-            if (texture) {
-                this.props.onTextureChange({ width: texture.width, height: texture.height })
+            if (original) {
+                this.props.onTextureChange({ width: original.width, height: original.height })
             }
             canvasChanged = true
         }
@@ -149,13 +200,13 @@ export default class PhotoLayer extends React.Component<Props> {
             canvasChanged = true
         }
 
-        if (props.colorGrading !== prevProps.colorGrading) {
-            canvas.setColorGrading(isNeutral(props.colorGrading) ? null : props.colorGrading)
+        if (props.colorGrading !== prevProps.colorGrading || native !== (prevProps.develop?.process !== undefined)) {
+            canvas.setColorGrading(native || isNeutral(props.colorGrading) ? null : props.colorGrading)
             canvasChanged = true
         }
 
         if (props.develop !== prevProps.develop) {
-            canvas.setDevelop(props.develop)
+            canvas.setDevelop(native ? null : props.develop)
             canvasChanged = true
         }
 

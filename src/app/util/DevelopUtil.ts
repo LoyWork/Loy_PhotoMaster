@@ -41,7 +41,11 @@ export interface ControlSpec {
     track: Track
 }
 
-export type SectionId = 'light' | 'color' | 'mixer' | 'grading' | 'effects' | 'detail' | 'calibration'
+export type SectionId = 'light' | 'curve' | 'color' | 'mixer' | 'pointColor' | 'grading' | 'effects' | 'detail' | 'calibration'
+
+/** LightCraft v0.22.0 uses develop schema 1 and rendering process V14. */
+export const DEVELOP_VERSION = 1
+export const DEVELOP_PROCESS = 14
 
 /** Display colour of each mixer band, as LightCraft's `BAND_COLORS` */
 export const BAND_COLORS: string[] = [ '#aa0000', '#bb6600', '#aaaa00', '#009900', '#00aaaa', '#0044cc', '#7722aa', '#aa0077' ]
@@ -56,12 +60,19 @@ function band(name: MixerBand): number {
 export const CONTROLS: ControlSpec[] = [
     { id: 'wb.temp', label: 'Temp', section: 'color', min: 2000, max: 50000, default: 6500, step: 50, decimals: 0, track: { kind: 'temp' } },
     { id: 'wb.tint', label: 'Tint', section: 'color', min: -150, max: 150, default: 0, step: 1, decimals: 0, track: { kind: 'tint' } },
+    { id: 'profile.amount', label: 'Amount', section: 'color', min: 0, max: 200, default: 100, step: 1, decimals: 0, track: { kind: 'plain' } },
     { id: 'light.exposure', label: 'Exposure', section: 'light', min: -5, max: 5, default: 0, step: 0.01, decimals: 2, track: { kind: 'centered' } },
     { id: 'light.contrast', label: 'Contrast', section: 'light', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
     { id: 'light.highlights', label: 'Highlights', section: 'light', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
     { id: 'light.shadows', label: 'Shadows', section: 'light', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
     { id: 'light.whites', label: 'Whites', section: 'light', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
     { id: 'light.blacks', label: 'Blacks', section: 'light', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
+    ...(['shadows', 'darks', 'lights', 'highlights'] as const).map(zone =>
+        ({ id: `curve.${zone}`, label: cap(zone), section: 'curve' as const, min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } as const })),
+    { id: 'curve.split_shadows', label: 'Shadow Split', section: 'curve', min: 10, max: 70, default: 25, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'curve.split_mid', label: 'Midtone Split', section: 'curve', min: 20, max: 80, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'curve.split_highlights', label: 'Highlight Split', section: 'curve', min: 30, max: 90, default: 75, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'curve.refine_saturation', label: 'Refine Saturation', section: 'curve', min: 0, max: 100, default: 100, step: 1, decimals: 0, track: { kind: 'plain' } },
     { id: 'color.vibrance', label: 'Vibrance', section: 'color', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#d8406a' } },
     { id: 'color.saturation', label: 'Saturation', section: 'color', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#e04a3a' } },
     ...BAND_ORDER.flatMap(b => [
@@ -74,7 +85,7 @@ export const CONTROLS: ControlSpec[] = [
         { id: `grading.${mode}.sat`, label: 'Saturation', section: 'grading' as SectionId, min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } as Track },
         { id: `grading.${mode}.lum`, label: 'Luminance', section: 'grading' as SectionId, min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } as Track },
     ]),
-    ...BAND_ORDER.map(b => ({ id: `bwMix.${b}`, label: cap(b), section: 'mixer' as SectionId, min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } as Track })),
+    ...BAND_ORDER.map(b => ({ id: `bw_mix.${b}`, label: cap(b), section: 'mixer' as SectionId, min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } as Track })),
     { id: 'grading.blending', label: 'Blending', section: 'grading', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
     { id: 'grading.balance', label: 'Balance', section: 'grading', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
     { id: 'effects.texture', label: 'Texture', section: 'effects', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'centered' } },
@@ -88,23 +99,23 @@ export const CONTROLS: ControlSpec[] = [
     { id: 'grain.amount', label: 'Grain', section: 'effects', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
     { id: 'grain.size', label: 'Size', section: 'effects', min: 0, max: 100, default: 25, step: 1, decimals: 0, track: { kind: 'plain' } },
     { id: 'grain.roughness', label: 'Roughness', section: 'effects', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.sharpenAmount', label: 'Sharpening', section: 'detail', min: 0, max: 150, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.sharpenRadius', label: 'Radius', section: 'detail', min: 0.5, max: 3, default: 1, step: 0.1, decimals: 1, track: { kind: 'plain' } },
-    { id: 'detail.sharpenDetail', label: 'Detail', section: 'detail', min: 0, max: 100, default: 25, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.sharpenMasking', label: 'Masking', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.nrLuminance', label: 'Noise Reduction', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.nrDetail', label: 'Detail', section: 'detail', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.nrContrast', label: 'Contrast', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.nrColor', label: 'Color Noise Reduction', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.nrColorDetail', label: 'Detail', section: 'detail', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'detail.nrColorSmoothness', label: 'Smoothness', section: 'detail', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
-    { id: 'calibration.shadowsTint', label: 'Shadows Tint', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'tint' } },
-    { id: 'calibration.redHue', label: 'Red Hue', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#e0306a', to: '#e08a30' } },
-    { id: 'calibration.redSat', label: 'Red Saturation', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#e03a3a' } },
-    { id: 'calibration.greenHue', label: 'Green Hue', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#b0c030', to: '#30c08a' } },
-    { id: 'calibration.greenSat', label: 'Green Saturation', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#40b050' } },
-    { id: 'calibration.blueHue', label: 'Blue Hue', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#30a0d0', to: '#8040d0' } },
-    { id: 'calibration.blueSat', label: 'Blue Saturation', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#3a60e0' } },
+    { id: 'detail.sharpen_amount', label: 'Sharpening', section: 'detail', min: 0, max: 150, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.sharpen_radius', label: 'Radius', section: 'detail', min: 0.5, max: 3, default: 1, step: 0.1, decimals: 1, track: { kind: 'plain' } },
+    { id: 'detail.sharpen_detail', label: 'Detail', section: 'detail', min: 0, max: 100, default: 25, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.sharpen_masking', label: 'Masking', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.nr_luminance', label: 'Noise Reduction', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.nr_detail', label: 'Detail', section: 'detail', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.nr_contrast', label: 'Contrast', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.nr_color', label: 'Color Noise Reduction', section: 'detail', min: 0, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.nr_color_detail', label: 'Detail', section: 'detail', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'detail.nr_color_smoothness', label: 'Smoothness', section: 'detail', min: 0, max: 100, default: 50, step: 1, decimals: 0, track: { kind: 'plain' } },
+    { id: 'calibration.shadows_tint', label: 'Shadows Tint', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'tint' } },
+    { id: 'calibration.red_hue', label: 'Red Hue', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#e0306a', to: '#e08a30' } },
+    { id: 'calibration.red_sat', label: 'Red Saturation', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#e03a3a' } },
+    { id: 'calibration.green_hue', label: 'Green Hue', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#b0c030', to: '#30c08a' } },
+    { id: 'calibration.green_sat', label: 'Green Saturation', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#40b050' } },
+    { id: 'calibration.blue_hue', label: 'Blue Hue', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#30a0d0', to: '#8040d0' } },
+    { id: 'calibration.blue_sat', label: 'Blue Saturation', section: 'calibration', min: -100, max: 100, default: 0, step: 1, decimals: 0, track: { kind: 'gradient', from: '#7a7a7a', to: '#3a60e0' } },
 ]
 
 function cap(s: string): string {
@@ -280,5 +291,8 @@ export function isDevelopNeutral(develop: DevelopSettings | null | undefined): b
             return false
         }
     }
-    return !develop.treatment && isNeutral(develop.grading)
+    return develop.treatment !== 'bw' && isNeutral(develop.grading) && !develop.disabled_sections?.length &&
+        !develop.wb?.mode && !develop.profile && !develop.vignette?.style && !develop.point_colors?.length &&
+        !([develop.curve?.master, develop.curve?.red, develop.curve?.green, develop.curve?.blue]
+            .some(points => points?.some(point => Math.abs(point.x - point.y) > 1e-9)))
 }

@@ -259,6 +259,8 @@ pub struct PhotoFilter {
 #[serde(rename_all = "camelCase")]
 pub struct PhotoRenderOptions {
     pub format: PhotoRenderFormat,
+    #[serde(default)]
+    pub thumbnail: bool,
     /// Quality 0.0–1.0 (ignored for PNG)
     pub quality: f64,
 }

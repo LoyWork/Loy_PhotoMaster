@@ -3,14 +3,18 @@ import React from 'react'
 import { Button, Icon, IconName, NonIdealState } from '@blueprintjs/core'
 
 import { ColorGrading, ColorGradingWheel as Wheel, DevelopSettings, MixerBand, MIXER_BANDS, MIXER_BAND_COLORS, Photo } from 'app/CommonTypes'
+import BackgroundClient from 'app/BackgroundClient'
 import { msg } from 'app/i18n/i18n'
-import { clampWheel, isNeutral, neutralGrading, withDefaults } from 'app/util/ColorGradingUtil'
-import { CONTROLS, SectionId, findControl } from 'app/util/DevelopUtil'
+import { clampWheel, neutralGrading, withDefaults } from 'app/util/ColorGradingUtil'
+import { CONTROLS, DEVELOP_PROCESS, DEVELOP_VERSION, SectionId, findControl, isDevelopNeutral } from 'app/util/DevelopUtil'
+import { getMasterPath } from 'app/util/DataUtil'
 import { bindMany } from 'app/util/LangUtil'
 import Toolbar from 'app/ui/widget/Toolbar'
 
 import ColorGradingWheel from './ColorGradingWheel'
 import DevelopSlider from './DevelopSlider'
+import ToneCurveEditor from './ToneCurveEditor'
+import PointColorEditor from './PointColorEditor'
 import Histogram from './Histogram'
 import { HistogramData } from 'app/util/DevelopUtil'
 
@@ -40,8 +44,10 @@ const modeIcons: { [mode in GradingMode]: IconName } = {
 /** The develop panel's sections, in panel order (like LightCraft's `section()` calls) */
 const SECTIONS: { id: SectionId, title: string, icon: IconName }[] = [
     { id: 'light', title: 'Light', icon: 'contrast' },
+    { id: 'curve', title: 'Tone Curve', icon: 'timeline-line-chart' },
     { id: 'color', title: 'Color', icon: 'tint' },
     { id: 'mixer', title: 'Color Mixer', icon: 'filter' },
+    { id: 'pointColor', title: 'Point Color', icon: 'tint' },
     { id: 'grading', title: 'Color Grading', icon: 'style' },
     { id: 'effects', title: 'Effects', icon: 'clean' },
     { id: 'detail', title: 'Detail', icon: 'locate' },
@@ -58,6 +64,11 @@ const WB_MODES: { id: string, label: string, temp: number, tint: number }[] = [
     { id: 'tungsten', label: 'Tungsten', temp: 2850, tint: 0 },
     { id: 'fluorescent', label: 'Fluorescent', temp: 3800, tint: 21 },
     { id: 'flash', label: 'Flash', temp: 5500, tint: 0 },
+]
+
+const PROFILES = [
+    ['lc.color', 'Color'], ['lc.neutral', 'Neutral'], ['lc.vivid', 'Vivid'],
+    ['lc.landscape', 'Landscape'], ['lc.portrait', 'Portrait'], ['lc.mono', 'Monochrome'],
 ]
 
 export interface Props {
@@ -78,6 +89,7 @@ export interface Props {
      * (debounced on its side for wheel gestures — sliders only commit on release).
      */
     onDevelopChange(develop: DevelopSettings | null): void
+    onHiddenWheelsChange?(hidden: readonly WheelMode[]): void
     /** Legacy grading-only callback (kept for the panel's grading mode, see `colorGrading`) */
     onColorGradingChange(colorGrading: ColorGrading | null): void
 }
@@ -88,7 +100,6 @@ interface State {
     /** Which sections are open (LightCraft's `section_open`) */
     openSections: { [id in SectionId]?: boolean }
     /** Sections switched off with the header eye (their effect is skipped in the render) */
-    disabledSections: { [id in SectionId]?: boolean }
     /** Wheels whose effect is temporarily hidden on the photo (for viewing the difference) */
     hiddenWheels: Record<WheelMode, boolean>
     /** The active colour-mixer band */
@@ -117,7 +128,6 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
             saveState: 'idle',
             mode: '3way',
             openSections: { light: true, color: true },
-            disabledSections: {},
             hiddenWheels: { shadows: false, midtones: false, highlights: false, global: false },
             mixerBand: 'red',
             wbMenuOpen: false,
@@ -125,8 +135,8 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
     }
 
     componentDidUpdate(prevProps: Props) {
-        if (prevProps.photo?.id !== this.props.photo?.id) {
-            this.setState({ saveState: 'idle' })
+        if (prevProps.photo?.id !== this.props.photo?.id || (prevProps.isActive && !this.props.isActive)) {
+            this.setState({ saveState: 'idle', hiddenWheels: { shadows: false, midtones: false, highlights: false, global: false } })
         } else if (this.state.saveState === 'saved' &&
             (prevProps.develop !== this.props.develop || prevProps.colorGrading !== this.props.colorGrading)) {
             this.setState({ saveState: 'idle' })
@@ -148,11 +158,12 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
 
     /** The develop settings as they are now (the stored ones, or empty) */
     private get develop(): DevelopSettings {
-        return { ...(this.props.develop || emptyDevelop()), grading: this.props.colorGrading || this.props.develop?.grading }
+        const develop = this.props.develop || emptyDevelop()
+        return develop.process !== undefined ? develop : { ...develop, grading: this.props.colorGrading || develop.grading }
     }
 
     private get grading(): ColorGrading {
-        return this.props.colorGrading || this.develop.grading || neutralGrading()
+        return this.develop.grading || neutralGrading()
     }
 
     /** Reads a control value by id from the develop state (defaults from the spec) */
@@ -185,6 +196,9 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
             obj = obj[p]
         }
         obj[parts[parts.length - 1]] = value
+        if (id === 'wb.temp' || id === 'wb.tint') {
+            develop.wb = { ...develop.wb, mode: 'custom' }
+        }
         // wb.temp has no neutral value (6500 K *is* neutral) — drop the wb object at 6500/0
         if (id === 'wb.temp' && value === spec.default) {
             if ((develop.wb?.tint ?? 0) === 0) {
@@ -204,10 +218,8 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
      * the render path already wires) and in `develop.grading`.
      */
     private reportDevelop(develop: DevelopSettings, committed: boolean) {
-        if (develop.grading) {
-            this.props.onColorGradingChange(develop.grading)
-        }
-        this.props.onDevelopChange(develop)
+        const wb = develop.wb && { mode: 'custom', ...develop.wb }
+        this.props.onDevelopChange({ version: DEVELOP_VERSION, process: DEVELOP_PROCESS, ...develop, wb })
         void committed
     }
 
@@ -220,18 +232,30 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
     private onReset() {
         this.props.onColorGradingChange(null)
         this.props.onDevelopChange(null)
+        this.props.onHiddenWheelsChange?.([])
         this.setState({ hiddenWheels: { shadows: false, midtones: false, highlights: false, global: false } })
     }
 
     private onAuto() {
-        // A simple auto: a slight contrast and vibrance lift (LightCraft analyses the histogram;
-        // this is the neutral fallback until the render pipeline exposes one)
-        const develop: DevelopSettings = {
-            ...this.develop,
-            light: { ...this.develop.light, contrast: 10 },
-            color: { ...this.develop.color, vibrance: 10 },
+        void this.applyAuto(false)
+    }
+
+    private async applyAuto(whiteBalance: boolean) {
+        const { photo, develop, colorGrading } = this.props
+        if (!photo) return
+        try {
+            const settings = this.develop
+            const adjustment = await BackgroundClient.autoDevelop(getMasterPath(photo), {
+                version: DEVELOP_VERSION, process: DEVELOP_PROCESS, ...settings,
+                wb: settings.wb && { mode: 'custom', ...settings.wb },
+            }, whiteBalance)
+            if (this.props.photo?.id === photo.id && this.props.develop === develop && this.props.colorGrading === colorGrading) {
+                this.reportDevelop({ ...settings, ...adjustment }, true)
+            }
+        } catch (error) {
+            if (this.props.photo?.id === photo.id) this.setState({ saveState: 'error' })
+            console.error(error)
         }
-        this.reportDevelop(develop, true)
     }
 
     private onBw() {
@@ -248,7 +272,10 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
     }
 
     private toggleSectionEnabled(id: SectionId) {
-        this.setState(state => ({ disabledSections: { ...state.disabledSections, [id]: !state.disabledSections[id] } }))
+        const develop = this.develop
+        const sections = develop.disabled_sections ?? []
+        const disabled_sections = sections.includes(id) ? sections.filter(section => section !== id) : [...sections, id]
+        this.reportDevelop({ ...develop, disabled_sections }, true)
     }
 
     // --- white balance ---------------------------------------------------------------------------
@@ -257,13 +284,18 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
         this.setState(state => ({ wbMenuOpen: !state.wbMenuOpen }))
     }
 
-    private onWbModeSelect(mode: { temp: number, tint: number }) {
+    private onWbModeSelect(mode: typeof WB_MODES[number]) {
         this.setState({ wbMenuOpen: false })
+        if (mode.id === 'auto') {
+            void this.applyAuto(true)
+            return
+        }
         const develop: DevelopSettings = { ...this.develop }
         if (mode.temp === 6500 && mode.tint === 0) {
             delete develop.wb
         } else {
-            develop.wb = { temp: mode.temp, tint: mode.tint }
+            // LightCraft places daylight (5500 K) at 6500 on the relative white balance scale.
+            develop.wb = { mode: mode.id, temp: mode.temp * 6500 / 5500, tint: mode.tint }
         }
         this.reportDevelop(develop, true)
     }
@@ -347,13 +379,13 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
 
     private hasEdits(): boolean {
         const d = this.develop
-        return !!this.props.colorGrading && !isNeutral(this.props.colorGrading) || Object.keys(d).length > 0
+        return !isDevelopNeutral(d)
     }
 
     /** A collapsible section with a header (chevron, title, eye), like LightCraft's `section()` */
     private renderSection(id: SectionId, title: string, icon: IconName): JSX.Element {
         const open = !!this.state.openSections[id]
-        const disabled = !!this.state.disabledSections[id]
+        const disabled = this.develop.disabled_sections?.includes(id)
         return (
             <div key={id} className={classNames('PhotoColorGrading-section', { isDisabled: disabled })}>
                 <div className='PhotoColorGrading-sectionHeader' onClick={() => this.toggleSection(id)}>
@@ -384,8 +416,11 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
     private renderSectionBody(id: SectionId): JSX.Element | null {
         switch (id) {
             case 'light': return this.renderLight()
+            case 'curve': return this.renderCurve()
             case 'color': return this.renderColor()
             case 'mixer': return this.renderMixer()
+            case 'pointColor': return <PointColorEditor key={this.props.photo?.id} colors={this.develop.point_colors ?? []}
+                onChange={point_colors => this.reportDevelop({ ...this.develop, point_colors }, true)} />
             case 'grading': return this.renderGradingSection()
             case 'effects': return this.renderEffects()
             case 'detail': return this.renderDetail()
@@ -418,8 +453,8 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
             if (controlId.startsWith('grain.') && controlId !== 'grain.amount') {
                 return (develop.grain?.amount ?? 0) === 0
             }
-            if (controlId.startsWith('detail.sharpen') && controlId !== 'detail.sharpenAmount') {
-                return (develop.detail?.sharpenAmount ?? 0) === 0
+            if (controlId.startsWith('detail.sharpen') && controlId !== 'detail.sharpen_amount') {
+                return (develop.detail?.sharpen_amount ?? 0) === 0
             }
             return false
         }
@@ -439,12 +474,34 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
         )
     }
 
+    private renderCurve(): JSX.Element {
+        const develop = this.develop
+        return <>
+            <ToneCurveEditor key={this.props.photo?.id} curve={develop.curve ?? {}}
+                onChange={curve => this.reportDevelop({ ...this.develop, curve }, true)} />
+            {CONTROLS.filter(control => control.section === 'curve').map(control => this.slider(control.id))}
+        </>
+    }
+
     /** The Color section: the white balance row (mode dropdown + temp/tint), then vibrance/saturation */
     private renderColor(): JSX.Element {
-        const wb = this.develop.wb
-        const currentMode = !wb ? WB_MODES[0] : WB_MODES.find(m => m.temp === wb.temp && m.tint === wb.tint)
+        const develop = this.develop
+        const wb = develop.wb
+        const profile = develop.profile?.id ?? 'lc.color'
+        const currentMode = !wb ? WB_MODES[0] : WB_MODES.find(m => wb.mode ? m.id === wb.mode : m.temp === wb.temp && m.tint === wb.tint)
         return (
             <>
+                <label className='PhotoColorGrading-wbRow'>
+                    <span>Profile</span>
+                    <select value={profile} onChange={e => {
+                        const id = e.currentTarget.value
+                        this.reportDevelop({ ...develop, profile: id === 'lc.color' ? undefined : { id, amount: 100 } }, true)
+                    }}>
+                        {PROFILES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                        {!PROFILES.some(([id]) => id === profile) && <option value={profile}>{profile}</option>}
+                    </select>
+                </label>
+                {profile !== 'lc.color' && this.slider('profile.amount')}
                 <div className='PhotoColorGrading-wbRow'>
                     <span className='PhotoColorGrading-wbLabel'>White Balance</span>
                     <div className='PhotoColorGrading-wbDropdown'>
@@ -494,7 +551,7 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
                     )}
                 </div>
                 {isBw
-                    ? this.slider(`bwMix.${band}`)
+                    ? this.slider(`bw_mix.${band}`)
                     : <>
                         {this.slider(`mixer.${band}.hue`)}
                         {this.slider(`mixer.${band}.sat`)}
@@ -509,25 +566,28 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
         const grading: ColorGrading = { ...this.grading }
         const lum = withDefaults(grading[mode]).lum
         grading[mode] = clampWheel({ hue, sat, lum })
-        this.props.onColorGradingChange(grading)
+        this.reportDevelop({ ...this.develop, grading }, true)
     }
 
     private updateWheelLum(mode: WheelMode, lum: number) {
         const grading: ColorGrading = { ...this.grading }
         const wheel = withDefaults(grading[mode])
         grading[mode] = clampWheel({ ...wheel, lum })
-        this.props.onColorGradingChange(grading)
+        this.reportDevelop({ ...this.develop, grading }, true)
     }
 
     private updateWheelHue(mode: WheelMode, hue: number) {
         const grading: ColorGrading = { ...this.grading }
         const wheel = withDefaults(grading[mode])
         grading[mode] = clampWheel({ ...wheel, hue })
-        this.props.onColorGradingChange(grading)
+        this.reportDevelop({ ...this.develop, grading }, true)
     }
 
     private setHidden(mode: WheelMode, hidden: boolean) {
-        this.setState(state => ({ hiddenWheels: { ...state.hiddenWheels, [mode]: hidden } }))
+        this.setState(state => ({ hiddenWheels: { ...state.hiddenWheels, [mode]: hidden } }), () => {
+            this.props.onHiddenWheelsChange?.(Object.keys(this.state.hiddenWheels)
+                .filter(key => this.state.hiddenWheels[key as WheelMode]) as WheelMode[])
+        })
     }
 
     /** The Color Grading section: the mode tabs, the wheels, blending/balance */
@@ -634,6 +694,18 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
                 {this.slider('effects.clarity')}
                 {this.slider('effects.dehaze')}
                 <div className='PhotoColorGrading-subTitle'>Vignette</div>
+                <label className='PhotoColorGrading-wbRow'>
+                    <span>Style</span>
+                    <select value={this.develop.vignette?.style ?? 'highlightPriority'} onChange={e => {
+                        const style = e.currentTarget.value as NonNullable<DevelopSettings['vignette']>['style']
+                        const develop = this.develop
+                        this.reportDevelop({ ...develop, vignette: { ...develop.vignette, style } }, true)
+                    }}>
+                        <option value='highlightPriority'>Highlight Priority</option>
+                        <option value='colorPriority'>Color Priority</option>
+                        <option value='paintOverlay'>Paint Overlay</option>
+                    </select>
+                </label>
                 {this.slider('vignette.amount')}
                 {this.slider('vignette.midpoint')}
                 {this.slider('vignette.roundness')}
@@ -651,17 +723,17 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
     private renderDetail(): JSX.Element {
         return (
             <>
-                {this.slider('detail.sharpenAmount')}
-                {this.slider('detail.sharpenRadius')}
-                {this.slider('detail.sharpenDetail')}
-                {this.slider('detail.sharpenMasking')}
+                {this.slider('detail.sharpen_amount')}
+                {this.slider('detail.sharpen_radius')}
+                {this.slider('detail.sharpen_detail')}
+                {this.slider('detail.sharpen_masking')}
                 <div className='PhotoColorGrading-subTitle'>Noise Reduction</div>
-                {this.slider('detail.nrLuminance')}
-                {this.slider('detail.nrDetail')}
-                {this.slider('detail.nrContrast')}
-                {this.slider('detail.nrColor')}
-                {this.slider('detail.nrColorDetail')}
-                {this.slider('detail.nrColorSmoothness')}
+                {this.slider('detail.nr_luminance')}
+                {this.slider('detail.nr_detail')}
+                {this.slider('detail.nr_contrast')}
+                {this.slider('detail.nr_color')}
+                {this.slider('detail.nr_color_detail')}
+                {this.slider('detail.nr_color_smoothness')}
             </>
         )
     }
@@ -670,13 +742,13 @@ export default class PhotoColorGrading extends React.Component<Props, State> {
     private renderCalibration(): JSX.Element {
         return (
             <>
-                {this.slider('calibration.shadowsTint')}
-                {this.slider('calibration.redHue')}
-                {this.slider('calibration.redSat')}
-                {this.slider('calibration.greenHue')}
-                {this.slider('calibration.greenSat')}
-                {this.slider('calibration.blueHue')}
-                {this.slider('calibration.blueSat')}
+                {this.slider('calibration.shadows_tint')}
+                {this.slider('calibration.red_hue')}
+                {this.slider('calibration.red_sat')}
+                {this.slider('calibration.green_hue')}
+                {this.slider('calibration.green_sat')}
+                {this.slider('calibration.blue_hue')}
+                {this.slider('calibration.blue_sat')}
             </>
         )
     }

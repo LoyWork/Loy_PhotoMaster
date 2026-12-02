@@ -109,6 +109,29 @@ fn checked_pixels(width: usize, height: usize) -> Result<usize, String> {
 }
 
 fn decode_sensor(bytes: &[u8]) -> Result<DecodedImage, RawError> {
+    let mut rgb = decode_scene(bytes)?;
+    let to_srgb = SRGB.from_xyz().mul(&REC2020.to_xyz());
+    rgb.map_in_place(|working| {
+        let linear = to_srgb.apply(working.map(f64::from));
+        linear.map(|v| linear_to_srgb(v as f32))
+    });
+    let data = rgb.data.iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+    Ok(DecodedImage { width: rgb.width as u32, height: rgb.height as u32, data, preview_reason: None })
+}
+
+/// Decode an oriented, scene-linear Rec.2020 raster without quantizing or clipping highlights.
+pub fn decode_scene_file(path: &Path) -> Result<Image<[f32; 3]>, String> {
+    let metadata = path.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err("RAW file exceeds the input limit or is not a file".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    std::panic::catch_unwind(|| decode_scene(&bytes))
+        .map_err(|_| "RAW decoder failed while reading this file".to_string())?
+        .map_err(|e| e.to_string())
+}
+
+fn decode_scene(bytes: &[u8]) -> Result<Image<[f32; 3]>, RawError> {
     // Probe before allocating the full mosaic. Some vendor header probes read a few sensor rows.
     let info = lightcraft_raw::probe_info(bytes)?;
     checked_pixels(info.width, info.height).map_err(|_| RawError::Limit("80 megapixel sensor"))?;
@@ -120,26 +143,21 @@ fn decode_sensor(bytes: &[u8]) -> Result<DecodedImage, RawError> {
         .and_then(|model| lightcraft_raw::spectral::find(raw.metadata.make.as_deref(), model)) {
         camera.fill(&mut raw.color);
     }
-    render_sensor(&raw)
+    develop_scene(&raw)
 }
 
-fn render_sensor(raw: &RawImage) -> Result<DecodedImage, RawError> {
+fn develop_scene(raw: &RawImage) -> Result<Image<[f32; 3]>, RawError> {
     let white = color::as_shot_white_xy(raw);
     let transform = color::camera_transform(raw, white);
-    let to_srgb = SRGB.from_xyz().mul(&REC2020.to_xyz());
     let tables = ProfileTables::new(&raw.color.profile, color::illuminant_weight(&raw.color, white));
     let gain = 2.0f32.powf(transform.baseline_exposure.clamp(-10.0, 10.0) as f32);
     let mut rgb = raw.develop(lightcraft_raw::Method::Ppg)?;
     rgb.map_in_place(|p| {
         let balanced = std::array::from_fn(|i| f64::from(p[i] * transform.wb[i]));
         let working = transform.matrix.apply(balanced).map(|v| v as f32);
-        let working = tables.as_ref().map_or_else(|| working.map(|v| v * gain), |t| t.apply(working, gain));
-        let linear = to_srgb.apply(working.map(f64::from));
-        linear.map(|v| linear_to_srgb(v as f32))
+        tables.as_ref().map_or_else(|| working.map(|v| v * gain), |t| t.apply(working, gain))
     });
-    let rgb = rgb.into_oriented(raw.orientation);
-    let data = rgb.data.iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
-    Ok(DecodedImage { width: rgb.width as u32, height: rgb.height as u32, data, preview_reason: None })
+    Ok(rgb.into_oriented(raw.orientation))
 }
 
 fn decode_preview(bytes: &[u8], fallback_orientation: Orientation) -> Result<DecodedImage, String> {

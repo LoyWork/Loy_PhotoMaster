@@ -2,6 +2,7 @@ import { invoke, InvokeArgs } from '@tauri-apps/api/core'
 
 import {
     DecodedHeifImage,
+    DevelopSettings,
     DeletePhotosResult,
     DuplicatePhotoGroup,
     SimilarScanResult,
@@ -142,6 +143,21 @@ const BackgroundClient = {
             throw new Error('Invalid RAW image response')
         }
         return { width, height, data: new Uint8Array(buf, 8) }
+    },
+
+    async renderDevelop(path: string, settings: DevelopSettings, preview: boolean): Promise<DecodedHeifImage> {
+        const buf = await invokeCommand<ArrayBuffer>('renderDevelop', { path, settings, preview })
+        const header = new DataView(buf)
+        const width = header.getUint32(0, true)
+        const height = header.getUint32(4, true)
+        if (!width || !height || buf.byteLength !== 8 + width * height * 3) {
+            throw new Error('Invalid develop image response')
+        }
+        return { width, height, data: new Uint8Array(buf, 8) }
+    },
+
+    autoDevelop(path: string, settings: DevelopSettings, whiteBalance: boolean): Promise<DevelopSettings> {
+        return invokeCommand('autoDevelop', { path, settings, whiteBalance })
     },
 
     selectScanDirectories(): Promise<string[] | undefined> {
