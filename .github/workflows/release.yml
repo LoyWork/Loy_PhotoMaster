@@ -71,12 +71,12 @@ jobs:
         run: cargo fetch --locked
         working-directory: src-tauri
 
+      # Prepare the model and runtime before collecting their third-party notices.
+      - name: Prepare model assets
+        run: npm run models:prepare
+
       - name: Generate licenses.json.gz
-        # Include the model and CPU runtime in the installer and third-party notices.
-        # The preparation script pins and verifies the model and runtime checksums.
-        run: |
-          npm run models:prepare
-          npm run licenses
+        run: npm run licenses
 
       - uses: tauri-apps/tauri-action@v0
         env:

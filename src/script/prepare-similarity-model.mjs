@@ -13,7 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const assets = join(root, 'src-tauri/models')
 const modelHash = 'f22797eabf810a75e41de68d378541ebea372122b25c4ce3ef25ff618250c20a'
 const runtimeHash = '579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559'
-const archiveHash = '174c616efc0271194488642a72f1a514e01487da4dfe84c49296d66e40ebe0da'
+const runtimePackageHash = 'd571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a'
 const revision = '8b1f705a3a7f6f062f6bdd21986c1583d3ef105d'
 
 async function hash(path) {
@@ -43,18 +43,17 @@ if (process.platform !== 'win32' || process.arch !== 'x64') {
     await download(`https://huggingface.co/onnx-community/dinov2-small/resolve/${revision}/onnx/model.onnx`, join(assets, 'dinov2-small.onnx'), modelHash)
     if (await hash(join(assets, 'onnxruntime.dll')) !== runtimeHash ||
         !existsSync(join(assets, 'ONNXRuntime-LICENSE.txt')) || !existsSync(join(assets, 'ONNXRuntime-ThirdPartyNotices.txt'))) {
-        const archive = join(assets, 'runtime.zip')
-        await download('https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-win-x64-1.22.0.zip', archive, archiveHash)
+        const archive = join(assets, 'runtime.nupkg')
+        await download('https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg', archive, runtimePackageHash)
         const scratch = await mkdtemp(join(tmpdir(), 'picturama-model-assets-'))
         try {
-            const prefix = 'onnxruntime-win-x64-1.22.0'
-            execFileSync('tar', ['-xf', archive, '-C', scratch,
-                `${prefix}/lib/onnxruntime.dll`, `${prefix}/LICENSE`, `${prefix}/ThirdPartyNotices.txt`])
-            const runtime = join(scratch, prefix, 'lib/onnxruntime.dll')
+            const runtimePath = 'runtimes/win-x64/native/onnxruntime.dll'
+            execFileSync('tar', ['-xf', archive, '-C', scratch, runtimePath, 'LICENSE', 'ThirdPartyNotices.txt'])
+            const runtime = join(scratch, runtimePath)
             if (await hash(runtime) !== runtimeHash) throw new Error('Runtime DLL checksum mismatch')
             await copyFile(runtime, join(assets, 'onnxruntime.dll'))
-            await copyFile(join(scratch, prefix, 'LICENSE'), join(assets, 'ONNXRuntime-LICENSE.txt'))
-            await copyFile(join(scratch, prefix, 'ThirdPartyNotices.txt'), join(assets, 'ONNXRuntime-ThirdPartyNotices.txt'))
+            await copyFile(join(scratch, 'LICENSE'), join(assets, 'ONNXRuntime-LICENSE.txt'))
+            await copyFile(join(scratch, 'ThirdPartyNotices.txt'), join(assets, 'ONNXRuntime-ThirdPartyNotices.txt'))
         } finally {
             if (resolve(scratch).startsWith(resolve(tmpdir()) + '\\') && dirname(scratch) === resolve(tmpdir())) await rm(scratch, { recursive: true, force: true })
         }
